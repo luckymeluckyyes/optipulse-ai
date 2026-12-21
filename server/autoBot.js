@@ -1,0 +1,252 @@
+const { SYMBOLS } = require('./symbols');
+const {
+  loadPortfolio,
+  placePaperOrder,
+  closePaperPosition,
+  updateStopLoss,
+} = require('./paperTrading');
+
+const BOT_INTERVAL_MS = 10000;
+const COOLDOWN_MS = 180000; // 3 minutes per symbol
+
+const botState = {
+  autoBuyEnabled: false, // Always OFF by default until user turns ON
+  autoProtectEnabled: false, // Always OFF by default, 100% independent
+  lots: 1,
+  scanning: false,
+  lastScanAt: null,
+  statusText: 'Idle — Click Auto-Buy Bot to start scanning NIFTY, BANKNIFTY, SENSEX & FINNIFTY',
+  recentEvents: [],
+  cooldowns: {},
+  slBreaches: {},
+};
+
+function pushEvent(msg) {
+  const tStr = new Date().toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  botState.recentEvents.unshift(`[${tStr} IST] ${msg}`);
+  if (botState.recentEvents.length > 20) botState.recentEvents.length = 20;
+}
+
+function startAutoBot(evaluateMarketSignal) {
+  const runCycle = async () => {
+    if ((!botState.autoBuyEnabled && !botState.autoProtectEnabled) || botState.scanning) return;
+    botState.scanning = true;
+
+    const targets = ['NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY'];
+    const summaries = [];
+    const snapshotsBySym = {};
+
+    try {
+      // Determine which symbols need live evaluation
+      let portfolio = loadPortfolio();
+      const neededSyms = new Set(botState.autoBuyEnabled ? targets : []);
+      if (botState.autoProtectEnabled) {
+        for (const p of portfolio.positions) neededSyms.add(p.symbol);
+      }
+
+      for (const symId of neededSyms) {
+        try {
+          const evalRes = await evaluateMarketSignal(symId, '5m', false);
+          snapshotsBySym[symId] = {
+            ...evalRes.snapshot,
+            symbol: evalRes.symbolConfig,
+            signal: evalRes.signal,
+          };
+        } catch {
+          // ignore transient fetch error
+        }
+      }
+
+      // 1. Server-Side Auto-Protect (only when autoProtectEnabled is ON)
+      if (botState.autoProtectEnabled) {
+        portfolio = loadPortfolio();
+        for (const pos of [...portfolio.positions]) {
+          const mData = snapshotsBySym[pos.symbol];
+          const ltp = mData?.positionLtps?.[pos.id];
+          if (!ltp || ltp <= 0 || ltp === pos.entryPrice) continue;
+
+          const pnlPct = ((ltp - pos.entryPrice) / pos.entryPrice) * 100;
+          const ageMs = pos.openedAt ? Date.now() - new Date(pos.openedAt).getTime() : 999999;
+
+          let confirmedSlHit = false;
+          if (ltp <= pos.stopLossPrice && ageMs >= 10000) {
+            const prevBreach = botState.slBreaches[pos.id];
+            if (!prevBreach) {
+              botState.slBreaches[pos.id] = Date.now();
+            } else if (Date.now() - prevBreach >= 2500) {
+              confirmedSlHit = true;
+            }
+          } else {
+            delete botState.slBreaches[pos.id];
+          }
+
+          if (confirmedSlHit || pnlPct >= 45) {
+            delete botState.slBreaches[pos.id];
+            const reason = confirmedSlHit
+              ? pos.stopLossPrice > pos.entryPrice
+                ? 'AUTO_TRAIL_PROFIT_EXIT'
+                : 'AUTO_SL_EXIT'
+              : 'AUTO_T4_PROFIT_EXIT';
+            try {
+              const closed = closePaperPosition(pos.id, ltp, reason);
+              pushEvent(
+                `${reason.replace(/_/g, ' ')}: ${pos.contractName} @ ₹${ltp} | Net: ${closed.closedTrade.pnl >= 0 ? '+' : ''}₹${closed.closedTrade.pnl}`
+              );
+            } catch {
+              // ignore
+            }
+            continue;
+          }
+
+          // Profit-Safe 4-Step Trailing SL Ladder
+          let newSl = null;
+          let trailLabel = '';
+          if (pnlPct >= 32) {
+            const lock3 = Number((pos.entryPrice * 1.2).toFixed(2));
+            if (lock3 > pos.stopLossPrice) {
+              newSl = lock3;
+              trailLabel = 'T3 (+32%) -> SL +20%';
+            }
+          } else if (pnlPct >= 22) {
+            const lock2 = Number((pos.entryPrice * 1.12).toFixed(2));
+            if (lock2 > pos.stopLossPrice) {
+              newSl = lock2;
+              trailLabel = 'T2 (+22%) -> SL +12%';
+            }
+          } else if (pnlPct >= 15) {
+            const lock1 = Number((pos.entryPrice * 1.06).toFixed(2));
+            if (lock1 > pos.stopLossPrice) {
+              newSl = lock1;
+              trailLabel = 'T1 (+15%) -> SL +6%';
+            }
+          } else if (pnlPct >= 8) {
+            const lock0 = Number((pos.entryPrice * 1.02).toFixed(2));
+            if (lock0 > pos.stopLossPrice) {
+              newSl = lock0;
+              trailLabel = 'Profit +8% -> SL +2%';
+            }
+          }
+
+          if (newSl) {
+            try {
+              updateStopLoss(pos.id, newSl);
+              pushEvent(`Auto-Protect: ${pos.contractName} | ${trailLabel} (₹${newSl})`);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+
+      // 2. Server-Side Auto-Buy Bot (only when autoBuyEnabled is ON)
+      if (botState.autoBuyEnabled) {
+        portfolio = loadPortfolio();
+        for (const symId of targets) {
+          const mData = snapshotsBySym[symId];
+          if (!mData) {
+            summaries.push(`${symId}: Fetch Err`);
+            continue;
+          }
+          if (!mData.marketStatus?.isOpen) {
+            summaries.push(`${symId}: Market Closed`);
+            continue;
+          }
+          if (portfolio.positions.some((p) => p.symbol === symId)) {
+            summaries.push(`${symId}: Position Open`);
+            continue;
+          }
+          const lastCd = botState.cooldowns[symId] || 0;
+          if (Date.now() - lastCd < COOLDOWN_MS) {
+            summaries.push(`${symId}: Cooldown`);
+            continue;
+          }
+
+          const s = mData.signal;
+          const highConviction =
+            (s?.action === 'BUY_CALL' || s?.action === 'BUY_PUT') &&
+            Math.abs(s.score || 0) >= 55 &&
+            (s.confidence || 0) >= 65 &&
+            (!s.optionChartCheck || s.optionChartCheck.passed) &&
+            s.recommendedContract &&
+            s.recommendedContract.entryPrice > 0;
+
+          if (highConviction) {
+            const c = s.recommendedContract;
+            const symCfg = SYMBOLS[symId] || mData.symbol;
+            const lotsToBuy = Math.max(1, Number(botState.lots) || 1);
+            try {
+              const placed = placePaperOrder({
+                symbol: symId,
+                strike: c.strike,
+                optionType: c.optionType,
+                lots: lotsToBuy,
+                lotSize: symCfg.lotSize,
+                entryPrice: c.entryPrice,
+                targetPrice: c.targetPrice,
+                stopLossPrice: c.stopLossPrice || Number((c.entryPrice * 0.92).toFixed(2)),
+                currencySymbol: symCfg.currencySymbol,
+              });
+              botState.cooldowns[symId] = Date.now();
+              portfolio = placed.portfolio;
+              pushEvent(`BUY ${c.contractName} (${lotsToBuy} Lot) @ ₹${c.entryPrice}`);
+              summaries.push(`${symId}: BOUGHT ${c.strike} ${c.optionType}`);
+            } catch (err) {
+              summaries.push(`${symId}: ${err.message}`);
+            }
+          } else {
+            summaries.push(`${symId}: ${s?.action || 'WAIT'}`);
+          }
+        }
+
+        const tStr = new Date().toLocaleTimeString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        botState.lastScanAt = new Date().toISOString();
+        botState.statusText = `Cloud Auto-Bot (${tStr} IST): ${summaries.join(' | ')}`;
+      }
+    } finally {
+      botState.scanning = false;
+    }
+  };
+
+  setInterval(runCycle, BOT_INTERVAL_MS);
+}
+
+function getBotStatus() {
+  return {
+    autoBuyEnabled: botState.autoBuyEnabled,
+    autoProtectEnabled: botState.autoProtectEnabled,
+    lots: botState.lots,
+    lastScanAt: botState.lastScanAt,
+    statusText: botState.statusText,
+    recentEvents: botState.recentEvents,
+  };
+}
+
+function setBotConfig({ autoBuyEnabled, autoProtectEnabled, lots }) {
+  if (typeof autoBuyEnabled === 'boolean') {
+    botState.autoBuyEnabled = autoBuyEnabled;
+    pushEvent(autoBuyEnabled ? 'Auto-Buy Bot ON' : 'Auto-Buy Bot PAUSED');
+    if (!autoBuyEnabled) {
+      botState.statusText = 'Auto-Buy Bot Paused';
+    }
+  }
+  if (typeof autoProtectEnabled === 'boolean') {
+    botState.autoProtectEnabled = autoProtectEnabled;
+    pushEvent(autoProtectEnabled ? 'Auto-Protect ON' : 'Auto-Protect OFF');
+  }
+  if (lots !== undefined && Number(lots) >= 1) {
+    botState.lots = Math.min(10, Math.floor(Number(lots)));
+  }
+  return getBotStatus();
+}
+
+module.exports = { startAutoBot, getBotStatus, setBotConfig };
