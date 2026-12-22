@@ -178,6 +178,7 @@ function resetPortfolio(balance = DEFAULT_BALANCE) {
 
 module.exports = {
   loadPortfolio,
+  savePortfolio,
   placePaperOrder,
   closePaperPosition,
   updateStopLoss,

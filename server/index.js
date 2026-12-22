@@ -10,12 +10,17 @@ const { buildNextDayOutlook } = require('./nextDayOutlook');
 const { getOptionContractChart } = require('./optionChartService');
 const {
   loadPortfolio,
+  savePortfolio,
   placePaperOrder,
   closePaperPosition,
   updateStopLoss,
   resetPortfolio,
 } = require('./paperTrading');
 const { startAutoBot, getBotStatus, setBotConfig } = require('./autoBot');
+
+const CLOUD_SYNC_URL = process.env.RENDER
+  ? null
+  : process.env.CLOUD_SYNC_URL || 'https://optipulse-ai.onrender.com';
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -228,6 +233,38 @@ app.get('/api/option-chart/:symbolId/:strike/:optionType', async (req, res) => {
   }
 });
 
+// Sync local PC paper trading & bot state with the live Cloud server so PC & Mobile stay 100% identical
+app.use(['/api/paper', '/api/bot'], async (req, res, next) => {
+  if (!CLOUD_SYNC_URL) return next();
+  try {
+    const targetUrl = `${CLOUD_SYNC_URL}${req.originalUrl}`;
+    const opts = {
+      method: req.method,
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(5000),
+    };
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      opts.body = JSON.stringify(req.body || {});
+    }
+    const cloudRes = await fetch(targetUrl, opts);
+    const data = await cloudRes.json();
+    // Mirror cloud portfolio locally so getFastLiveTick / resolveOpenPositionLtps stays synced
+    if (cloudRes.ok && data) {
+      const pObj = data.portfolio || (data.positions && data.cashBalance != null ? data : null);
+      if (pObj) {
+        try {
+          savePortfolio(pObj);
+        } catch {
+          // ignore mirror error
+        }
+      }
+    }
+    return res.status(cloudRes.status).json(data);
+  } catch {
+    return next(); // fallback to local if cloud unreachable
+  }
+});
+
 // Paper trading endpoints
 app.get('/api/paper/portfolio', (req, res) => {
   res.json(loadPortfolio());
@@ -311,7 +348,11 @@ function startServer(port = process.env.PORT || 4000) {
   return new Promise((resolve, reject) => {
     const server = app.listen(port, () => {
       console.log(`OptiPulse API server running on http://localhost:${port}`);
-      startAutoBot((sym, intv, frc) => evaluateMarketSignal(sym, intv, frc));
+      if (!CLOUD_SYNC_URL) {
+        startAutoBot((sym, intv, frc) => evaluateMarketSignal(sym, intv, frc));
+      } else {
+        console.log(`Cloud-Sync ON -> PC & Mobile synced via ${CLOUD_SYNC_URL}`);
+      }
       resolve({ app, server, port });
     });
     server.on('error', reject);
