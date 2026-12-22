@@ -593,7 +593,7 @@ function generateSignal({
         : `No trade = Zero loss! Confirmation ke baad hi -10% SL ke saath entry karein.`,
     whenToExit:
       recommendedContract
-        ? `4-Target Trailing Plan: T1 (${marketCurrency(symbol)}${recommendedContract.targetPrice}, +10%) par SL Cost+2% par; T2 (${marketCurrency(symbol)}${recommendedContract.target2Price}, +18%) par SL +10% par; T3 (${marketCurrency(symbol)}${recommendedContract.target3Price}, +28%) par SL +18% par; aur T4 (${marketCurrency(symbol)}${recommendedContract.target4Price}, +40%) par Full Profit EXIT!`
+        ? `Auto-Trailing Ladder (Max Profit): T1 (${marketCurrency(symbol)}${recommendedContract.targetPrice}, +10%) par SL Cost+2%; T2 (${marketCurrency(symbol)}${recommendedContract.target2Price}, +18%) par SL T1; T3 (${marketCurrency(symbol)}${recommendedContract.target3Price}, +28%) par SL T2; T4 (${marketCurrency(symbol)}${recommendedContract.target4Price}, +40%) par SL T3 — aage bhi max profit tak SL auto-trail hota rahega!`
         : `Target 1 (${spotPlan.target1}) hit hone ya opposite crossover par exit karein.`,
   };
 

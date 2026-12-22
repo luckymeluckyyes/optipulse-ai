@@ -103,13 +103,10 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
             delete botState.slBreaches[pos.id];
           }
 
-          if (confirmedSlHit || (botState.autoProtectEnabled && pnlPct >= 45)) {
+          if (confirmedSlHit) {
             delete botState.slBreaches[pos.id];
-            const reason = confirmedSlHit
-              ? pos.stopLossPrice > pos.entryPrice
-                ? 'AUTO_TRAIL_PROFIT_EXIT'
-                : 'AUTO_SL_EXIT'
-              : 'AUTO_T4_PROFIT_EXIT';
+            const reason =
+              pos.stopLossPrice > pos.entryPrice ? 'AUTO_TRAIL_PROFIT_EXIT' : 'AUTO_SL_EXIT';
             try {
               const closed = closePaperPosition(pos.id, ltp, reason);
               if (syncHooks.onClose) syncHooks.onClose(pos.id, ltp, reason).catch(() => {});
@@ -124,32 +121,40 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
 
           if (!botState.autoProtectEnabled) continue;
 
-          // Profit-Safe 4-Step Trailing SL Ladder
+          // Step-by-Step Target-Lock Trailing SL Ladder (rides all the way to Max Profit!):
+          // T1 (+10%) -> SL +2% | T2 (+18%) -> SL T1 (+10%) | T3 (+28%) -> SL T2 (+18%)
+          // T4 (+40%) -> SL T3 (+28%) | T5 (+55%) -> SL T4 (+40%) | +70% -> +55% | +90% -> +70% ...
+          const ladder = [
+            { hit: 10, lock: 2, name: 'T1 (+10%) -> SL Cost+2%' },
+            { hit: 18, lock: 10, name: 'T2 (+18%) -> SL T1 (+10%)' },
+            { hit: 28, lock: 18, name: 'T3 (+28%) -> SL T2 (+18%)' },
+            { hit: 40, lock: 28, name: 'T4 (+40%) -> SL T3 (+28%)' },
+            { hit: 55, lock: 40, name: 'T5 (+55%) -> SL T4 (+40%)' },
+            { hit: 70, lock: 55, name: 'T6 (+70%) -> SL T5 (+55%)' },
+            { hit: 90, lock: 70, name: 'T7 (+90%) -> SL T6 (+70%)' },
+            { hit: 115, lock: 90, name: 'T8 (+115%) -> SL T7 (+90%)' },
+            { hit: 145, lock: 115, name: 'T9 (+145%) -> SL T8 (+115%)' },
+          ];
+
           let newSl = null;
           let trailLabel = '';
-          if (pnlPct >= 32) {
-            const lock3 = Number((pos.entryPrice * 1.2).toFixed(2));
-            if (lock3 > pos.stopLossPrice) {
-              newSl = lock3;
-              trailLabel = 'T3 (+32%) -> SL +20%';
+          for (let i = ladder.length - 1; i >= 0; i--) {
+            if (pnlPct >= ladder[i].hit) {
+              const cand = Number((pos.entryPrice * (1 + ladder[i].lock / 100)).toFixed(2));
+              if (cand > pos.stopLossPrice) {
+                newSl = cand;
+                trailLabel = ladder[i].name;
+              }
+              break;
             }
-          } else if (pnlPct >= 22) {
-            const lock2 = Number((pos.entryPrice * 1.12).toFixed(2));
-            if (lock2 > pos.stopLossPrice) {
-              newSl = lock2;
-              trailLabel = 'T2 (+22%) -> SL +12%';
-            }
-          } else if (pnlPct >= 15) {
-            const lock1 = Number((pos.entryPrice * 1.06).toFixed(2));
-            if (lock1 > pos.stopLossPrice) {
-              newSl = lock1;
-              trailLabel = 'T1 (+15%) -> SL +6%';
-            }
-          } else if (pnlPct >= 8) {
-            const lock0 = Number((pos.entryPrice * 1.02).toFixed(2));
-            if (lock0 > pos.stopLossPrice) {
-              newSl = lock0;
-              trailLabel = 'Profit +8% -> SL +2%';
+          }
+          // Beyond +145%, keep locking every +25% step below current gain
+          if (!newSl && pnlPct >= 175) {
+            const stepLockPct = Math.floor((pnlPct - 25) / 25) * 25;
+            const cand = Number((pos.entryPrice * (1 + stepLockPct / 100)).toFixed(2));
+            if (cand > pos.stopLossPrice) {
+              newSl = cand;
+              trailLabel = `Max Runner (+${pnlPct.toFixed(0)}%) -> SL +${stepLockPct}%`;
             }
           }
 

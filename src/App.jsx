@@ -382,45 +382,26 @@ export default function App() {
     if (trendFlipped) {
       return { badge: 'TREND REVERSAL - EXIT', cls: 'badge-red', trailSl: null, tip: 'Market opposite turn ho raha hai, profit/capital bachane ke liye exit karein.' };
     }
-    if (pnlPct >= 32) {
-      const lock3 = Number((pos.entryPrice * 1.2).toFixed(2));
-      const canTrail = lock3 > pos.stopLossPrice;
-      return {
-        badge: canTrail ? `AUTO TRAIL SL -> ₹${lock3}` : 'PROFIT LOCKED +20% (HOLD)',
-        cls: 'badge-green',
-        trailSl: canTrail ? lock3 : null,
-        tip: 'T3 (+32%)! SL automatically +20% par shift ho raha hai.',
-      };
-    }
-    if (pnlPct >= 22) {
-      const lock2 = Number((pos.entryPrice * 1.12).toFixed(2));
-      const canTrail = lock2 > pos.stopLossPrice;
-      return {
-        badge: canTrail ? `AUTO TRAIL SL -> ₹${lock2}` : 'PROFIT LOCKED +12% (HOLD)',
-        cls: 'badge-green',
-        trailSl: canTrail ? lock2 : null,
-        tip: 'T2 (+22%)! SL automatically +12% par shift ho raha hai.',
-      };
-    }
-    if (pnlPct >= 15) {
-      const lock1 = Number((pos.entryPrice * 1.06).toFixed(2));
-      const canTrail = lock1 > pos.stopLossPrice;
-      return {
-        badge: canTrail ? `AUTO TRAIL SL -> ₹${lock1}` : 'PROFIT LOCKED +6% (HOLD)',
-        cls: 'badge-green',
-        trailSl: canTrail ? lock1 : null,
-        tip: 'T1 (+15%)! SL automatically +6% par shift ho raha hai.',
-      };
-    }
-    if (pnlPct >= 8) {
-      const costSl = Number((pos.entryPrice * 1.02).toFixed(2));
-      const canTrail = costSl > pos.stopLossPrice;
-      return {
-        badge: canTrail ? `AUTO TRAIL SL -> ₹${costSl}` : 'PROFIT LOCKED +2% (HOLD)',
-        cls: 'badge-blue',
-        trailSl: canTrail ? costSl : null,
-        tip: 'Profit +8%! SL automatically +2% (charges covered) par shift ho raha hai.',
-      };
+    const ladder = [
+      { hit: 10, lock: 2, label: 'T1 (+10%) -> SL Cost+2%' },
+      { hit: 18, lock: 10, label: 'T2 (+18%) -> SL T1 (+10%)' },
+      { hit: 28, lock: 18, label: 'T3 (+28%) -> SL T2 (+18%)' },
+      { hit: 40, lock: 28, label: 'T4 (+40%) -> SL T3 (+28%)' },
+      { hit: 55, lock: 40, label: 'T5 (+55%) -> SL T4 (+40%)' },
+      { hit: 70, lock: 55, label: 'T6 (+70%) -> SL T5 (+55%)' },
+      { hit: 90, lock: 70, label: 'T7 (+90%) -> SL T6 (+70%)' },
+    ];
+    for (let i = ladder.length - 1; i >= 0; i--) {
+      if (pnlPct >= ladder[i].hit) {
+        const lockSl = Number((pos.entryPrice * (1 + ladder[i].lock / 100)).toFixed(2));
+        const canTrail = lockSl > pos.stopLossPrice;
+        return {
+          badge: canTrail ? `AUTO TRAIL SL -> ₹${lockSl}` : `PROFIT LOCKED +${ladder[i].lock}% (HOLD)`,
+          cls: 'badge-green',
+          trailSl: canTrail ? lockSl : null,
+          tip: ladder[i].label,
+        };
+      }
     }
     return { badge: 'HOLD (SL ACTIVE)', cls: 'badge-amber', trailSl: null, tip: 'Trade active hai, SL par dhyan rakhein.' };
   };
