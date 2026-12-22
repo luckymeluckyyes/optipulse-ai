@@ -47,7 +47,10 @@ function pushEvent(msg) {
 
 function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
   const runCycle = async () => {
-    if ((!botState.autoBuyEnabled && !botState.autoProtectEnabled) || botState.scanning) return;
+    if (botState.scanning) return;
+    let portfolio = loadPortfolio();
+    const hasOpenPositions = portfolio.positions.length > 0;
+    if (!botState.autoBuyEnabled && !botState.autoProtectEnabled && !hasOpenPositions) return;
     if (isPcOnline()) {
       botState.statusText = 'PC Online — Cloud Auto-Buy/Sell Standby (PC active)';
       return;
@@ -60,11 +63,8 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
 
     try {
       // Determine which symbols need live evaluation
-      let portfolio = loadPortfolio();
       const neededSyms = new Set(botState.autoBuyEnabled ? targets : []);
-      if (botState.autoProtectEnabled) {
-        for (const p of portfolio.positions) neededSyms.add(p.symbol);
-      }
+      for (const p of portfolio.positions) neededSyms.add(p.symbol);
 
       for (const symId of neededSyms) {
         try {
@@ -79,8 +79,9 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
         }
       }
 
-      // 1. Server-Side Auto-Protect (only when autoProtectEnabled is ON)
-      if (botState.autoProtectEnabled) {
+      // 1. Always enforce Hard Stop-Loss exit even if Auto-Protect is OFF;
+      // Auto-Protect controls profit-trailing SL & +45% T4 exit
+      if (hasOpenPositions) {
         portfolio = loadPortfolio();
         for (const pos of [...portfolio.positions]) {
           const mData = snapshotsBySym[pos.symbol];
@@ -102,7 +103,7 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
             delete botState.slBreaches[pos.id];
           }
 
-          if (confirmedSlHit || pnlPct >= 45) {
+          if (confirmedSlHit || (botState.autoProtectEnabled && pnlPct >= 45)) {
             delete botState.slBreaches[pos.id];
             const reason = confirmedSlHit
               ? pos.stopLossPrice > pos.entryPrice
@@ -120,6 +121,8 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
             }
             continue;
           }
+
+          if (!botState.autoProtectEnabled) continue;
 
           // Profit-Safe 4-Step Trailing SL Ladder
           let newSl = null;
