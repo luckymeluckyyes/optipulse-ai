@@ -6,12 +6,12 @@ const {
   updateStopLoss,
 } = require('./paperTrading');
 
-const BOT_INTERVAL_MS = 10000;
+const BOT_INTERVAL_MS = 6000;
 const COOLDOWN_MS = 180000; // 3 minutes per symbol
 
 const botState = {
   autoBuyEnabled: false, // Always OFF by default until user turns ON
-  autoProtectEnabled: false, // Always OFF by default, 100% independent
+  autoProtectEnabled: true, // ON by default: auto-exits on SL hit & auto-trails SL in profit (toggleable independently)
   lots: 1,
   scanning: false,
   lastScanAt: null,

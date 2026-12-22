@@ -29,7 +29,7 @@ export default function App() {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [lots, setLots] = useState(1);
   const [paperTab, setPaperTab] = useState('positions');
-  const [autoProtect, setAutoProtect] = useState(false);
+  const [autoProtect, setAutoProtect] = useState(true);
   const [autoBuyBot, setAutoBuyBot] = useState(false);
   const [botStatus, setBotStatus] = useState('Idle — Click Auto-Buy Bot to start scanning NIFTY, BANKNIFTY & SENSEX');
   const [toast, setToast] = useState(null);
@@ -382,24 +382,44 @@ export default function App() {
     if (trendFlipped) {
       return { badge: 'TREND REVERSAL - EXIT', cls: 'badge-red', trailSl: null, tip: 'Market opposite turn ho raha hai, profit/capital bachane ke liye exit karein.' };
     }
-    if (pnlPct >= 18) {
-      const lockSl = Number((pos.entryPrice * 1.1).toFixed(2));
-      const canTrail = lockSl > pos.stopLossPrice;
+    if (pnlPct >= 32) {
+      const lock3 = Number((pos.entryPrice * 1.2).toFixed(2));
+      const canTrail = lock3 > pos.stopLossPrice;
       return {
-        badge: canTrail ? `TRAIL SL -> ₹${lockSl}` : 'PROFIT LOCKED (HOLD)',
+        badge: canTrail ? `AUTO TRAIL SL -> ₹${lock3}` : 'PROFIT LOCKED +20% (HOLD)',
         cls: 'badge-green',
-        trailSl: canTrail ? lockSl : null,
-        tip: 'Target 1 ke paas! SL ko +10% profit par shift karein.',
+        trailSl: canTrail ? lock3 : null,
+        tip: 'T3 (+32%)! SL automatically +20% par shift ho raha hai.',
+      };
+    }
+    if (pnlPct >= 22) {
+      const lock2 = Number((pos.entryPrice * 1.12).toFixed(2));
+      const canTrail = lock2 > pos.stopLossPrice;
+      return {
+        badge: canTrail ? `AUTO TRAIL SL -> ₹${lock2}` : 'PROFIT LOCKED +12% (HOLD)',
+        cls: 'badge-green',
+        trailSl: canTrail ? lock2 : null,
+        tip: 'T2 (+22%)! SL automatically +12% par shift ho raha hai.',
+      };
+    }
+    if (pnlPct >= 15) {
+      const lock1 = Number((pos.entryPrice * 1.06).toFixed(2));
+      const canTrail = lock1 > pos.stopLossPrice;
+      return {
+        badge: canTrail ? `AUTO TRAIL SL -> ₹${lock1}` : 'PROFIT LOCKED +6% (HOLD)',
+        cls: 'badge-green',
+        trailSl: canTrail ? lock1 : null,
+        tip: 'T1 (+15%)! SL automatically +6% par shift ho raha hai.',
       };
     }
     if (pnlPct >= 8) {
-      const costSl = Number(pos.entryPrice.toFixed(2));
+      const costSl = Number((pos.entryPrice * 1.02).toFixed(2));
       const canTrail = costSl > pos.stopLossPrice;
       return {
-        badge: canTrail ? `TRAIL SL TO COST (₹${costSl})` : 'RISK FREE (HOLD)',
+        badge: canTrail ? `AUTO TRAIL SL -> ₹${costSl}` : 'PROFIT LOCKED +2% (HOLD)',
         cls: 'badge-blue',
         trailSl: canTrail ? costSl : null,
-        tip: 'SL ko Entry price par laayein taaki ab loss na ho.',
+        tip: 'Profit +8%! SL automatically +2% (charges covered) par shift ho raha hai.',
       };
     }
     return { badge: 'HOLD (SL ACTIVE)', cls: 'badge-amber', trailSl: null, tip: 'Trade active hai, SL par dhyan rakhein.' };
