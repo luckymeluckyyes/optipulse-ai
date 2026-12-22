@@ -15,11 +15,24 @@ const botState = {
   lots: 1,
   scanning: false,
   lastScanAt: null,
+  lastPcHeartbeatAt: 0,
   statusText: 'Idle — Click Auto-Buy Bot to start scanning NIFTY, BANKNIFTY, SENSEX & FINNIFTY',
   recentEvents: [],
   cooldowns: {},
   slBreaches: {},
 };
+
+function isPcOnline() {
+  return (
+    Boolean(process.env.RENDER) &&
+    botState.lastPcHeartbeatAt > 0 &&
+    Date.now() - botState.lastPcHeartbeatAt < 30000
+  );
+}
+
+function recordPcHeartbeat() {
+  botState.lastPcHeartbeatAt = Date.now();
+}
 
 function pushEvent(msg) {
   const tStr = new Date().toLocaleTimeString('en-IN', {
@@ -32,9 +45,13 @@ function pushEvent(msg) {
   if (botState.recentEvents.length > 20) botState.recentEvents.length = 20;
 }
 
-function startAutoBot(evaluateMarketSignal) {
+function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
   const runCycle = async () => {
     if ((!botState.autoBuyEnabled && !botState.autoProtectEnabled) || botState.scanning) return;
+    if (isPcOnline()) {
+      botState.statusText = 'PC Online — Cloud Auto-Buy/Sell Standby (PC active)';
+      return;
+    }
     botState.scanning = true;
 
     const targets = ['NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY'];
@@ -94,6 +111,7 @@ function startAutoBot(evaluateMarketSignal) {
               : 'AUTO_T4_PROFIT_EXIT';
             try {
               const closed = closePaperPosition(pos.id, ltp, reason);
+              if (syncHooks.onClose) syncHooks.onClose(pos.id, ltp, reason).catch(() => {});
               pushEvent(
                 `${reason.replace(/_/g, ' ')}: ${pos.contractName} @ ₹${ltp} | Net: ${closed.closedTrade.pnl >= 0 ? '+' : ''}₹${closed.closedTrade.pnl}`
               );
@@ -135,6 +153,7 @@ function startAutoBot(evaluateMarketSignal) {
           if (newSl) {
             try {
               updateStopLoss(pos.id, newSl);
+              if (syncHooks.onUpdateSl) syncHooks.onUpdateSl(pos.id, newSl).catch(() => {});
               pushEvent(`Auto-Protect: ${pos.contractName} | ${trailLabel} (₹${newSl})`);
             } catch {
               // ignore
@@ -180,7 +199,7 @@ function startAutoBot(evaluateMarketSignal) {
             const symCfg = SYMBOLS[symId] || mData.symbol;
             const lotsToBuy = Math.max(1, Number(botState.lots) || 1);
             try {
-              const placed = placePaperOrder({
+              const orderPayload = {
                 symbol: symId,
                 strike: c.strike,
                 optionType: c.optionType,
@@ -190,7 +209,9 @@ function startAutoBot(evaluateMarketSignal) {
                 targetPrice: c.targetPrice,
                 stopLossPrice: c.stopLossPrice || Number((c.entryPrice * 0.92).toFixed(2)),
                 currencySymbol: symCfg.currencySymbol,
-              });
+              };
+              const placed = placePaperOrder(orderPayload);
+              if (syncHooks.onOrder) syncHooks.onOrder(orderPayload).catch(() => {});
               botState.cooldowns[symId] = Date.now();
               portfolio = placed.portfolio;
               pushEvent(`BUY ${c.contractName} (${lotsToBuy} Lot) @ ₹${c.entryPrice}`);
@@ -224,6 +245,7 @@ function getBotStatus() {
   return {
     autoBuyEnabled: botState.autoBuyEnabled,
     autoProtectEnabled: botState.autoProtectEnabled,
+    pcOnline: isPcOnline(),
     lots: botState.lots,
     lastScanAt: botState.lastScanAt,
     statusText: botState.statusText,
@@ -249,4 +271,4 @@ function setBotConfig({ autoBuyEnabled, autoProtectEnabled, lots }) {
   return getBotStatus();
 }
 
-module.exports = { startAutoBot, getBotStatus, setBotConfig };
+module.exports = { startAutoBot, getBotStatus, setBotConfig, recordPcHeartbeat };

@@ -16,7 +16,7 @@ const {
   updateStopLoss,
   resetPortfolio,
 } = require('./paperTrading');
-const { startAutoBot, getBotStatus, setBotConfig } = require('./autoBot');
+const { startAutoBot, getBotStatus, setBotConfig, recordPcHeartbeat } = require('./autoBot');
 
 const CLOUD_SYNC_URL = process.env.RENDER
   ? null
@@ -245,6 +245,9 @@ app.use(['/api/paper', '/api/bot'], async (req, res, next) => {
     };
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       opts.body = JSON.stringify(req.body || {});
+      if (req.originalUrl.startsWith('/api/bot/toggle')) {
+        setBotConfig(req.body || {});
+      }
     }
     const cloudRes = await fetch(targetUrl, opts);
     const data = await cloudRes.json();
@@ -323,6 +326,14 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true, time: new Date().toISOString(), bot: getBotStatus() });
 });
 
+app.post('/api/bot/pc-heartbeat', (req, res) => {
+  recordPcHeartbeat();
+  if (req.body && (typeof req.body.autoBuyEnabled === 'boolean' || typeof req.body.autoProtectEnabled === 'boolean')) {
+    setBotConfig(req.body);
+  }
+  res.json({ ok: true, pcOnline: true });
+});
+
 app.get('/api/bot/status', (req, res) => {
   res.json(getBotStatus());
 });
@@ -352,6 +363,32 @@ function startServer(port = process.env.PORT || 4000) {
         startAutoBot((sym, intv, frc) => evaluateMarketSignal(sym, intv, frc));
       } else {
         console.log(`Cloud-Sync ON -> PC & Mobile synced via ${CLOUD_SYNC_URL}`);
+        // PC runs its own Auto-Bot & tells Cloud to stand by while PC is ON
+        const sendHeartbeat = () => {
+          fetch(`${CLOUD_SYNC_URL}/api/bot/pc-heartbeat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+            signal: AbortSignal.timeout(4000),
+          }).catch(() => {});
+        };
+        sendHeartbeat();
+        setInterval(sendHeartbeat, 10000);
+
+        const postCloud = (ep, body) =>
+          fetch(`${CLOUD_SYNC_URL}${ep}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(5000),
+          });
+        startAutoBot((sym, intv, frc) => evaluateMarketSignal(sym, intv, frc), {
+          onOrder: (payload) => postCloud('/api/paper/order', payload),
+          onClose: (positionId, exitPrice, reason) =>
+            postCloud('/api/paper/close', { positionId, exitPrice, reason }),
+          onUpdateSl: (positionId, newStopLoss) =>
+            postCloud('/api/paper/update-sl', { positionId, newStopLoss }),
+        });
       }
       resolve({ app, server, port });
     });
