@@ -212,16 +212,13 @@ function generateSignal({
   }
 
   // 8. 15m Higher-Timeframe Trend Alignment (Weight: 12)
+  // Note: 15m EMA9/EMA21 crossover lags by 15-30 mins on fresh moves, so check Spot vs 15m EMA9 + 15m RSI
   const htfBullish =
     !indicators15m ||
-    (spotPrice > indicators15m.ema9 &&
-      indicators15m.ema9 >= indicators15m.ema21 &&
-      indicators15m.rsi >= 50);
+    (spotPrice > indicators15m.ema9 && indicators15m.rsi >= 50);
   const htfBearish =
     !indicators15m ||
-    (spotPrice < indicators15m.ema9 &&
-      indicators15m.ema9 <= indicators15m.ema21 &&
-      indicators15m.rsi <= 50);
+    (spotPrice < indicators15m.ema9 && indicators15m.rsi <= 50);
 
   if (indicators15m) {
     if (htfBullish && !htfBearish) {
@@ -454,6 +451,8 @@ function generateSignal({
   if (indicators.macd.histogram > 0 && score < 0) blockers.push(`MACD (+${indicators.macd.histogram}) positive hai`);
   if (rsi < 53 && score > 0) blockers.push(`RSI (${rsi}) weak hai (<53)`);
   if (rsi > 47 && score < 0) blockers.push(`RSI (${rsi}) bearish nahi hai (>47)`);
+  if (!htfBullish && score >= 55) blockers.push(`15m Trend abhi bullish nahi hai (RSI ${indicators15m?.rsi})`);
+  if (!htfBearish && score <= -55) blockers.push(`15m Trend abhi bearish nahi hai (RSI ${indicators15m?.rsi})`);
   if (!pa.bullishCandle && score >= 55) blockers.push('Clean bullish candle close ka wait');
   if (!pa.bearishCandle && score <= -55) blockers.push('Clean bearish candle close ka wait');
   if (eq?.overextendedFromEma) blockers.push('Price EMA21 se >1.55 ATR door bhag chuki hai — pullback ka wait karein');
