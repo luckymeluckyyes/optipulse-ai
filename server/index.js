@@ -321,6 +321,19 @@ app.post('/api/paper/reset', (req, res) => {
   }
 });
 
+app.post('/api/paper/sync', (req, res) => {
+  try {
+    const incoming = req.body;
+    if (!incoming || !Array.isArray(incoming.positions) || incoming.cashBalance == null) {
+      return res.status(400).json({ error: 'Invalid portfolio payload' });
+    }
+    savePortfolio(incoming);
+    res.json({ ok: true, portfolio: loadPortfolio() });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 // Health check endpoint for free 24/7 keep-alive pings (UptimeRobot / Cron)
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, time: new Date().toISOString(), bot: getBotStatus() });
@@ -363,6 +376,33 @@ function startServer(port = process.env.PORT || 4000) {
         startAutoBot((sym, intv, frc) => evaluateMarketSignal(sym, intv, frc));
       } else {
         console.log(`Cloud-Sync ON -> PC & Mobile synced via ${CLOUD_SYNC_URL}`);
+        // If Cloud restarted/redeployed with an older portfolio, push PC's newer portfolio to Cloud
+        (async () => {
+          try {
+            const loc = loadPortfolio();
+            const r = await fetch(`${CLOUD_SYNC_URL}/api/paper/portfolio`, {
+              signal: AbortSignal.timeout(5000),
+            });
+            if (r.ok) {
+              const cld = await r.json();
+              const locTime = Date.parse(loc.updatedAt || 0) || 0;
+              const cldTime = Date.parse(cld.updatedAt || 0) || 0;
+              const locClosed = (loc.history || []).length;
+              const cldClosed = (cld.history || []).length;
+              if (locTime > cldTime || locClosed > cldClosed) {
+                await fetch(`${CLOUD_SYNC_URL}/api/paper/sync`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(loc),
+                  signal: AbortSignal.timeout(5000),
+                });
+                console.log('Restored newer local portfolio to Cloud.');
+              }
+            }
+          } catch {
+            // ignore
+          }
+        })();
         // PC runs its own Auto-Bot & tells Cloud to stand by while PC is ON
         const sendHeartbeat = () => {
           fetch(`${CLOUD_SYNC_URL}/api/bot/pc-heartbeat`, {

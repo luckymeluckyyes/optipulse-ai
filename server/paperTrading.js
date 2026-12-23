@@ -36,6 +36,7 @@ function loadPortfolio() {
 
 function savePortfolio(portfolio) {
   ensureDataFile();
+  portfolio.updatedAt = new Date().toISOString();
   fs.writeFileSync(PORTFOLIO_FILE, JSON.stringify(portfolio, null, 2));
 }
 
