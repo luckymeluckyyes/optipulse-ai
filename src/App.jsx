@@ -29,7 +29,7 @@ export default function App() {
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [lots, setLots] = useState(1);
   const [paperTab, setPaperTab] = useState('positions');
-  const [autoProtect, setAutoProtect] = useState(true);
+  const [autoProtect, setAutoProtect] = useState(false);
   const [autoBuyBot, setAutoBuyBot] = useState(false);
   const [botStatus, setBotStatus] = useState('Idle — Click Auto-Buy Bot to start scanning NIFTY, BANKNIFTY & SENSEX');
   const [toast, setToast] = useState(null);

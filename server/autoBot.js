@@ -11,7 +11,7 @@ const COOLDOWN_MS = 180000; // 3 minutes per symbol
 
 const botState = {
   autoBuyEnabled: false, // Always OFF by default until user turns ON
-  autoProtectEnabled: true, // ON by default: auto-exits on SL hit & auto-trails SL in profit (toggleable independently)
+  autoProtectEnabled: false, // Always OFF by default until user turns ON
   lots: 1,
   scanning: false,
   lastScanAt: null,
@@ -50,6 +50,8 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
     if (botState.scanning) return;
     let portfolio = loadPortfolio();
     const hasOpenPositions = portfolio.positions.length > 0;
+    // On Cloud (when PC is OFF), NEVER auto-buy or auto-sell unless user manually turned Auto-Buy or Auto-Protect ON
+    if (process.env.RENDER && !botState.autoBuyEnabled && !botState.autoProtectEnabled) return;
     if (!botState.autoBuyEnabled && !botState.autoProtectEnabled && !hasOpenPositions) return;
     if (isPcOnline()) {
       botState.statusText = 'PC Online — Cloud Auto-Buy/Sell Standby (PC active)';
