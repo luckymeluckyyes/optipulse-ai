@@ -41,6 +41,7 @@ function savePortfolio(portfolio) {
 }
 
 function placePaperOrder({
+  id = null,
   symbol,
   strike,
   optionType,
@@ -66,7 +67,7 @@ function placePaperOrder({
 
   portfolio.cashBalance = Number((portfolio.cashBalance - cost).toFixed(2));
   const position = {
-    id: `ORD-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    id: id || `ORD-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     symbol,
     strike: Number(strike),
     optionType,

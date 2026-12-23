@@ -210,6 +210,7 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
             const lotsToBuy = Math.max(1, Number(botState.lots) || 1);
             try {
               const orderPayload = {
+                id: `ORD-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
                 symbol: symId,
                 strike: c.strike,
                 optionType: c.optionType,
