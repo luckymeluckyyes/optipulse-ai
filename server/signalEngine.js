@@ -379,12 +379,19 @@ function generateSignal({
     });
   }
 
-  // HARD CONFIRMATION GATES (High-Win-Rate Filter: Price-Action + Multi-TF + ADX>=20 + PCR + Order Flow Delta + No-Chase!)
-  const pcrAllowsCall = pcr == null || pcr >= 0.80;
-  const pcrAllowsPut = pcr == null || pcr <= 1.25;
+  // HARD CONFIRMATION GATES (Price-Action + Multi-TF + ADX>=20 + Order Flow Delta + No-Chase)
+  // Static PCR only blocks moderate setups (|score| < 70); strong |score| >= 70 chart+delta breakdowns/breakouts are allowed
+  const pcrAllowsCall = pcr == null || pcr >= 0.80 || score >= 70;
+  const pcrAllowsPut = pcr == null || pcr <= 1.25 || score <= -70;
   const deltaAllowsCall = !of || (of.deltaTrend !== 'BEARISH' && of.deltaDivergence !== 'BEARISH_DIVERGENCE');
   const deltaAllowsPut = !of || (of.deltaTrend !== 'BULLISH' && of.deltaDivergence !== 'BULLISH_DIVERGENCE');
   const pocAllowsTrade = !vp || vp.zone !== 'AT_POC' || adx >= 25;
+  const vwapAllowsCall =
+    spotPrice > indicators.vwap ||
+    (score >= 60 && spotPrice > indicators.ema9 && indicators.ema9 > indicators.ema21);
+  const vwapAllowsPut =
+    spotPrice < indicators.vwap ||
+    (score <= -60 && spotPrice < indicators.ema9 && indicators.ema9 < indicators.ema21);
 
   const callConfirmed =
     pa.bullishCandle &&
@@ -400,7 +407,7 @@ function generateSignal({
     htfBullish &&
     spotPrice > indicators.ema9 &&
     indicators.ema9 > indicators.ema21 &&
-    spotPrice > indicators.vwap &&
+    vwapAllowsCall &&
     rsi >= 53 &&
     rsi <= 70 &&
     indicators.macd.histogram > 0;
@@ -419,7 +426,7 @@ function generateSignal({
     htfBearish &&
     spotPrice < indicators.ema9 &&
     indicators.ema9 < indicators.ema21 &&
-    spotPrice < indicators.vwap &&
+    vwapAllowsPut &&
     rsi <= 47 &&
     rsi >= 30 &&
     indicators.macd.histogram < 0;
