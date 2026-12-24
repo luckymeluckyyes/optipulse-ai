@@ -244,14 +244,14 @@ function generateSignal({
     }
   }
 
-  // 9. ADX(14) Trend Strength Filter (Blocks sideways/choppy option-buyer traps!)
+  // 9. ADX(14) Trend Strength Filter (ADX >= 18 normal, or >= 16 for high-conviction |score| >= 65)
   const adx = indicators.adx ?? 20;
-  const strongTrend = adx >= 20;
+  const strongTrend = adx >= 18 || (adx >= 16 && Math.abs(score) >= 65);
   reasons.push({
     factor: 'ADX (14) Trend',
     bias: strongTrend ? 'BULLISH' : 'NEUTRAL',
     detail: strongTrend
-      ? `ADX ${adx} (>= 18) — Market mein real momentum/trend hai`
+      ? `ADX ${adx} — Market mein real momentum/trend hai`
       : `ADX ${adx} (< 18) — Market sideways/choppy hai, option buying avoid karein!`,
   });
 
@@ -376,13 +376,14 @@ function generateSignal({
     });
   }
 
-  // HARD CONFIRMATION GATES (Price-Action + Multi-TF + ADX>=20 + Order Flow Delta + No-Chase)
-  // Static PCR only blocks moderate setups (|score| < 70); strong |score| >= 70 chart+delta breakdowns/breakouts are allowed
-  const pcrAllowsCall = pcr == null || pcr >= 0.80 || score >= 70;
-  const pcrAllowsPut = pcr == null || pcr <= 1.25 || score <= -70;
-  const deltaAllowsCall = !of || (of.deltaTrend !== 'BEARISH' && of.deltaDivergence !== 'BEARISH_DIVERGENCE');
-  const deltaAllowsPut = !of || (of.deltaTrend !== 'BULLISH' && of.deltaDivergence !== 'BULLISH_DIVERGENCE');
-  const pocAllowsTrade = !vp || vp.zone !== 'AT_POC' || adx >= 25;
+  // HARD CONFIRMATION GATES:
+  // Standard (|score| >= 52) requires full candle + MACD + Delta;
+  // High-Conviction (|score| >= 65, e.g. 80%+ confidence) allows entry when Spot + EMA9 + EMA21 + VWAP + RSI + 15m HTF all align!
+  const pcrAllowsCall = pcr == null || pcr >= 0.80 || score >= 65;
+  const pcrAllowsPut = pcr == null || pcr <= 1.25 || score <= -65;
+  const deltaAllowsCall = !of || score >= 65 || (of.deltaTrend !== 'BEARISH' && of.deltaDivergence !== 'BEARISH_DIVERGENCE');
+  const deltaAllowsPut = !of || score <= -65 || (of.deltaTrend !== 'BULLISH' && of.deltaDivergence !== 'BULLISH_DIVERGENCE');
+  const pocAllowsTrade = !vp || vp.zone !== 'AT_POC' || adx >= 22 || Math.abs(score) >= 65;
   const vwapAllowsCall =
     spotPrice > indicators.vwap ||
     (score >= 60 && spotPrice > indicators.ema9 && indicators.ema9 > indicators.ema21);
@@ -390,43 +391,46 @@ function generateSignal({
     spotPrice < indicators.vwap ||
     (score <= -60 && spotPrice < indicators.ema9 && indicators.ema9 < indicators.ema21);
 
+  const callCandleOk = pa.bullishCandle || (score >= 65 && pa.lastClosedGreen && !(eq?.isDoji));
+  const putCandleOk = pa.bearishCandle || (score <= -65 && pa.lastClosedRed && !(eq?.isDoji));
+  const macdAllowsCall = indicators.macd.histogram > 0 || (score >= 65 && spotPrice > indicators.vwap);
+  const macdAllowsPut = indicators.macd.histogram < 0 || (score <= -65 && spotPrice < indicators.vwap);
+
   const callConfirmed =
-    pa.bullishCandle &&
+    callCandleOk &&
     !cp?.lowVolumeTrap &&
     !wt?.upthrust &&
     !eq?.overextendedFromEma &&
-    (eq ? !eq.isDoji && eq.closePos >= 0.60 : true) &&
     strongTrend &&
     pcrAllowsCall &&
     deltaAllowsCall &&
     pocAllowsTrade &&
-    score >= 55 &&
+    score >= 52 &&
     htfBullish &&
     spotPrice > indicators.ema9 &&
     indicators.ema9 > indicators.ema21 &&
     vwapAllowsCall &&
-    rsi >= 53 &&
-    rsi <= 70 &&
-    indicators.macd.histogram > 0;
+    rsi >= 52 &&
+    rsi <= 72 &&
+    macdAllowsCall;
 
   const putConfirmed =
-    pa.bearishCandle &&
+    putCandleOk &&
     !cp?.lowVolumeTrap &&
     !wt?.spring &&
     !eq?.overextendedFromEma &&
-    (eq ? !eq.isDoji && eq.closePos <= 0.40 : true) &&
     strongTrend &&
     pcrAllowsPut &&
     deltaAllowsPut &&
     pocAllowsTrade &&
-    score <= -55 &&
+    score <= -52 &&
     htfBearish &&
     spotPrice < indicators.ema9 &&
     indicators.ema9 < indicators.ema21 &&
     vwapAllowsPut &&
-    rsi <= 47 &&
-    rsi >= 30 &&
-    indicators.macd.histogram < 0;
+    rsi <= 48 &&
+    rsi >= 28 &&
+    macdAllowsPut;
 
   const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const isExpiryDay = optionChain.expiry === todayIst;
