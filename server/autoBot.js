@@ -6,7 +6,7 @@ const {
   updateStopLoss,
 } = require('./paperTrading');
 
-const BOT_INTERVAL_MS = 6000;
+const BOT_INTERVAL_MS = 3000;
 const COOLDOWN_MS = 180000; // 3 minutes per symbol
 
 const botState = {
@@ -50,8 +50,7 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
     if (botState.scanning) return;
     let portfolio = loadPortfolio();
     const hasOpenPositions = portfolio.positions.length > 0;
-    // On Cloud (when PC is OFF), NEVER auto-buy or auto-sell unless user manually turned Auto-Buy or Auto-Protect ON
-    if (process.env.RENDER && !botState.autoBuyEnabled && !botState.autoProtectEnabled) return;
+    // Run when Auto-Buy/Auto-Protect is ON, OR when there are open positions (Hard SL protection always active)
     if (!botState.autoBuyEnabled && !botState.autoProtectEnabled && !hasOpenPositions) return;
     if (isPcOnline()) {
       botState.statusText = 'PC Online — Cloud Auto-Buy/Sell Standby (PC active)';
@@ -87,6 +86,7 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
         portfolio = loadPortfolio();
         for (const pos of [...portfolio.positions]) {
           const mData = snapshotsBySym[pos.symbol];
+          if (!mData?.marketStatus?.isOpen) continue;
           const ltp = mData?.positionLtps?.[pos.id];
           if (!ltp || ltp <= 0 || ltp === pos.entryPrice) continue;
 
@@ -94,11 +94,13 @@ function startAutoBot(evaluateMarketSignal, syncHooks = {}) {
           const ageMs = pos.openedAt ? Date.now() - new Date(pos.openedAt).getTime() : 999999;
 
           let confirmedSlHit = false;
-          if (ltp <= pos.stopLossPrice && ageMs >= 10000) {
+          if (ltp <= pos.stopLossPrice && ageMs >= 6000) {
             const prevBreach = botState.slBreaches[pos.id];
-            if (!prevBreach) {
+            if (ltp <= pos.stopLossPrice * 0.985) {
+              confirmedSlHit = true;
+            } else if (!prevBreach) {
               botState.slBreaches[pos.id] = Date.now();
-            } else if (Date.now() - prevBreach >= 2500) {
+            } else if (Date.now() - prevBreach >= 1500) {
               confirmedSlHit = true;
             }
           } else {
