@@ -244,9 +244,12 @@ function generateSignal({
     }
   }
 
-  // 9. ADX(14) Trend Strength Filter (ADX >= 18 normal, or >= 16 for high-conviction |score| >= 65)
+  // 9. ADX(14) Trend Strength Filter (ADX >= 18 normal, >= 16 for |score|>=65, >= 14 for |score|>=85)
   const adx = indicators.adx ?? 20;
-  const strongTrend = adx >= 18 || (adx >= 16 && Math.abs(score) >= 65);
+  const strongTrend =
+    adx >= 18 ||
+    (adx >= 16 && Math.abs(score) >= 65) ||
+    (adx >= 14 && Math.abs(score) >= 85);
   reasons.push({
     factor: 'ADX (14) Trend',
     bias: strongTrend ? 'BULLISH' : 'NEUTRAL',

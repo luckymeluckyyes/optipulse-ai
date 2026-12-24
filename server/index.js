@@ -131,8 +131,7 @@ async function evaluateMarketSignal(symbolId, interval = '5m', force = false) {
       const optChartBullish =
         optLtp >= oi.ema9 &&
         optLtp >= oi.vwap &&
-        oi.rsi >= 50 &&
-        (oi.macd?.histogram ?? 0) >= 0;
+        oi.rsi >= 50;
 
       signal.optionChartCheck = {
         contractName: optChart.contractName,
