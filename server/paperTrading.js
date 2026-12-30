@@ -34,9 +34,11 @@ function loadPortfolio() {
   }
 }
 
-function savePortfolio(portfolio) {
+function savePortfolio(portfolio, preserveTimestamp = false) {
   ensureDataFile();
-  portfolio.updatedAt = new Date().toISOString();
+  if (!preserveTimestamp || !portfolio.updatedAt) {
+    portfolio.updatedAt = new Date().toISOString();
+  }
   fs.writeFileSync(PORTFOLIO_FILE, JSON.stringify(portfolio, null, 2));
 }
 

@@ -268,7 +268,7 @@ app.use(['/api/paper', '/api/bot'], async (req, res, next) => {
       const pObj = data.portfolio || (data.positions && data.cashBalance != null ? data : null);
       if (pObj) {
         try {
-          savePortfolio(pObj);
+          savePortfolio(pObj, true);
         } catch {
           // ignore mirror error
         }
@@ -388,59 +388,54 @@ function startServer(port = process.env.PORT || 4000) {
         startAutoBot((sym, intv, frc) => evaluateMarketSignal(sym, intv, frc));
       } else {
         console.log(`Cloud-Sync ON -> PC & Mobile synced via ${CLOUD_SYNC_URL}`);
-        // If Cloud restarted/redeployed with an older portfolio, push PC's newer portfolio to Cloud
-        (async () => {
+        // Always treat Cloud as the single source of truth: pull Cloud -> PC before starting Auto-Bot
+        // (Never push stale local portfolio.json to Cloud, which could overwrite Mobile trades or resurrect old closed trades)
+        const syncFromCloud = async () => {
           try {
-            const loc = loadPortfolio();
             const r = await fetch(`${CLOUD_SYNC_URL}/api/paper/portfolio`, {
               signal: AbortSignal.timeout(5000),
             });
             if (r.ok) {
               const cld = await r.json();
-              const locTime = Date.parse(loc.updatedAt || 0) || 0;
-              const cldTime = Date.parse(cld.updatedAt || 0) || 0;
-              const locClosed = (loc.history || []).length;
-              const cldClosed = (cld.history || []).length;
-              if (locTime > cldTime || locClosed > cldClosed) {
-                await fetch(`${CLOUD_SYNC_URL}/api/paper/sync`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(loc),
-                  signal: AbortSignal.timeout(5000),
-                });
-                console.log('Restored newer local portfolio to Cloud.');
+              if (cld && Array.isArray(cld.positions)) {
+                savePortfolio(cld, true);
               }
             }
           } catch {
-            // ignore
+            // ignore transient network error
           }
-        })();
-        // PC runs its own Auto-Bot & tells Cloud to stand by while PC is ON
-        const sendHeartbeat = () => {
-          fetch(`${CLOUD_SYNC_URL}/api/bot/pc-heartbeat`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({}),
-            signal: AbortSignal.timeout(4000),
-          }).catch(() => {});
         };
-        sendHeartbeat();
-        setInterval(sendHeartbeat, 10000);
+        (async () => {
+          await syncFromCloud();
+          setInterval(syncFromCloud, 5000);
 
-        const postCloud = (ep, body) =>
-          fetch(`${CLOUD_SYNC_URL}${ep}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-            signal: AbortSignal.timeout(5000),
+          // PC runs its own Auto-Bot & tells Cloud to stand by while PC is ON
+          const sendHeartbeat = () => {
+            fetch(`${CLOUD_SYNC_URL}/api/bot/pc-heartbeat`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({}),
+              signal: AbortSignal.timeout(4000),
+            }).catch(() => {});
+          };
+          sendHeartbeat();
+          setInterval(sendHeartbeat, 10000);
+
+          const postCloud = (ep, body) =>
+            fetch(`${CLOUD_SYNC_URL}${ep}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(5000),
+            });
+          startAutoBot((sym, intv, frc) => evaluateMarketSignal(sym, intv, frc), {
+            onOrder: (payload) => postCloud('/api/paper/order', payload),
+            onClose: (positionId, exitPrice, reason) =>
+              postCloud('/api/paper/close', { positionId, exitPrice, reason }),
+            onUpdateSl: (positionId, newStopLoss) =>
+              postCloud('/api/paper/update-sl', { positionId, newStopLoss }),
           });
-        startAutoBot((sym, intv, frc) => evaluateMarketSignal(sym, intv, frc), {
-          onOrder: (payload) => postCloud('/api/paper/order', payload),
-          onClose: (positionId, exitPrice, reason) =>
-            postCloud('/api/paper/close', { positionId, exitPrice, reason }),
-          onUpdateSl: (positionId, newStopLoss) =>
-            postCloud('/api/paper/update-sl', { positionId, newStopLoss }),
-        });
+        })();
       }
       resolve({ app, server, port });
     });
