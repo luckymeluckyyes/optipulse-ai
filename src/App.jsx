@@ -176,13 +176,14 @@ export default function App() {
               data.optionChain?.source !== 'GROWW_LIVE';
             return {
               ...data,
-              spotPrice: prev.spotPrice ?? data.spotPrice,
-              change: prev.change ?? data.change,
-              changePct: prev.changePct ?? data.changePct,
+              spotPrice: data.spotPrice ?? prev.spotPrice,
+              change: data.change ?? prev.change,
+              changePct: data.changePct ?? prev.changePct,
               optionChain: keepPrevChain
                 ? prev.optionChain
                 : data.optionChain || prev.optionChain,
-              istTime: prev.istTime || data.istTime,
+              positionLtps: { ...(prev.positionLtps || {}), ...(data.positionLtps || {}) },
+              istTime: data.istTime || prev.istTime,
             };
           }
           return data;
@@ -218,65 +219,98 @@ export default function App() {
   useEffect(() => {
     if (!autoRefresh) return;
 
-    const es = new EventSource(`/api/stream/${selectedSymbol}`);
-    es.onmessage = (evt) => {
-      try {
-        const tick = JSON.parse(evt.data);
-        setMarket((prev) => {
-          if (!prev || prev.symbol?.id !== tick.symbolId) return prev;
-          const nextSpot = tick.spotPrice ?? prev.spotPrice;
-          const nextCandles = [...(prev.candles || [])];
-          const intervalSecMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600 };
-          const bucketSec = intervalSecMap[interval];
-          if (nextCandles.length > 0 && tick.spotPrice != null) {
-            const last = { ...nextCandles[nextCandles.length - 1] };
-            const nowBucket = bucketSec ? Math.floor(Date.now() / 1000 / bucketSec) * bucketSec : last.time;
-            if (bucketSec && nowBucket > last.time && tick.marketStatus?.isOpen) {
-              nextCandles.push({
-                time: nowBucket,
-                open: nextSpot,
-                high: nextSpot,
-                low: nextSpot,
-                close: nextSpot,
-                volume: 0,
-              });
-            } else {
-              last.close = nextSpot;
-              if (nextSpot > last.high) last.high = nextSpot;
-              if (nextSpot < last.low) last.low = nextSpot;
-              nextCandles[nextCandles.length - 1] = last;
-            }
+    let lastTickAt = Date.now();
+    let es = null;
+
+    const applyTick = (tick) => {
+      lastTickAt = Date.now();
+      setMarket((prev) => {
+        if (!prev || prev.symbol?.id !== tick.symbolId) return prev;
+        const nextSpot = tick.spotPrice ?? prev.spotPrice;
+        const nextCandles = [...(prev.candles || [])];
+        const intervalSecMap = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600 };
+        const bucketSec = intervalSecMap[interval];
+        if (nextCandles.length > 0 && tick.spotPrice != null) {
+          const last = { ...nextCandles[nextCandles.length - 1] };
+          const nowBucket = bucketSec ? Math.floor(Date.now() / 1000 / bucketSec) * bucketSec : last.time;
+          if (bucketSec && nowBucket > last.time && tick.marketStatus?.isOpen) {
+            nextCandles.push({
+              time: nowBucket,
+              open: nextSpot,
+              high: nextSpot,
+              low: nextSpot,
+              close: nextSpot,
+              volume: 0,
+            });
+          } else {
+            last.close = nextSpot;
+            if (nextSpot > last.high) last.high = nextSpot;
+            if (nextSpot < last.low) last.low = nextSpot;
+            nextCandles[nextCandles.length - 1] = last;
           }
-          const nextChain =
-            tick.optionChain?.source === 'GROWW_LIVE'
-              ? tick.optionChain
-              : prev.optionChain;
-          return {
-            ...prev,
-            spotPrice: nextSpot,
-            change: tick.change ?? prev.change,
-            changePct: tick.changePct ?? prev.changePct,
-            optionChain: nextChain,
-            positionLtps: tick.positionLtps || prev.positionLtps,
-            marketStatus: tick.marketStatus || prev.marketStatus,
-            istTime: tick.istTime || prev.istTime,
-            candles: nextCandles,
-          };
-        });
-      } catch {
-        // ignore parse error
-      }
+        }
+        const nextChain =
+          tick.optionChain?.source === 'GROWW_LIVE'
+            ? tick.optionChain
+            : prev.optionChain;
+        return {
+          ...prev,
+          spotPrice: nextSpot,
+          change: tick.change ?? prev.change,
+          changePct: tick.changePct ?? prev.changePct,
+          optionChain: nextChain,
+          positionLtps: { ...(prev.positionLtps || {}), ...(tick.positionLtps || {}) },
+          marketStatus: tick.marketStatus || prev.marketStatus,
+          istTime: tick.istTime || prev.istTime,
+          candles: nextCandles,
+        };
+      });
     };
+
+    const connectStream = () => {
+      if (es) es.close();
+      es = new EventSource(`/api/stream/${selectedSymbol}`);
+      es.onmessage = (evt) => {
+        try {
+          applyTick(JSON.parse(evt.data));
+        } catch {
+          // ignore parse error
+        }
+      };
+      es.onerror = () => {
+        if (es?.readyState === 2) {
+          setTimeout(connectStream, 1500);
+        }
+      };
+    };
+
+    connectStream();
+
+    // Watchdog: if SSE stalls (>2.5s without tick), poll /api/tick directly & reconnect if closed
+    const watchdogTimer = setInterval(async () => {
+      if (Date.now() - lastTickAt > 2500) {
+        try {
+          const res = await fetch(`/api/tick/${selectedSymbol}`);
+          if (res.ok) applyTick(await res.json());
+        } catch {
+          // ignore transient error
+        }
+        if (!es || es.readyState === 2) {
+          connectStream();
+        }
+      }
+    }, 2500);
 
     const fullTimer = setInterval(() => {
       fetchMarket(true, true);
     }, 8000);
 
     return () => {
-      es.close();
+      if (es) es.close();
+      clearInterval(watchdogTimer);
       clearInterval(fullTimer);
     };
-  }, [autoRefresh, selectedSymbol, fetchMarket]);
+  }, [autoRefresh, selectedSymbol, interval, fetchMarket]);
 
   const handlePaperBuy = async ({ strike, optionType, price, targetPrice, stopLossPrice }) => {
     if (!market) return;
@@ -300,6 +334,7 @@ export default function App() {
       if (!res.ok) throw new Error(data.error || 'Order failed');
       setPortfolio(data.portfolio);
       setPaperTab('positions');
+      fetchMarket(true, true);
       showToast(
         `Paper Order Placed: ${market.symbol.id} ${strike} ${optionType} (${lots} Lot)`,
         'success'
@@ -555,7 +590,7 @@ export default function App() {
     };
 
     syncBotAndPortfolio();
-    const syncTimer = setInterval(syncBotAndPortfolio, 5000);
+    const syncTimer = setInterval(syncBotAndPortfolio, 2500);
     return () => clearInterval(syncTimer);
   }, []);
 

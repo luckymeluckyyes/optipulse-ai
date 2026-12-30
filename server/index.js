@@ -72,6 +72,8 @@ app.get('/api/stream/:symbolId', (req, res) => {
         if (tick?.marketStatus?.isOpen || forceCheck || Date.now() - lastClosedPush >= 15000) {
           lastClosedPush = Date.now();
           res.write(`data: ${JSON.stringify(tick)}\n\n`);
+        } else {
+          res.write(': ping\n\n');
         }
       }
     } catch {
@@ -90,6 +92,17 @@ app.get('/api/stream/:symbolId', (req, res) => {
     active = false;
     clearInterval(timer);
   });
+});
+
+// Fast live tick fallback endpoint (used when SSE stalls or reconnects)
+app.get('/api/tick/:symbolId', async (req, res) => {
+  try {
+    const symbolId = (req.params.symbolId || 'NIFTY').toUpperCase();
+    const tick = await getFastLiveTick(symbolId);
+    res.json(tick);
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Failed to fetch live tick' });
+  }
 });
 
 async function evaluateMarketSignal(symbolId, interval = '5m', force = false) {

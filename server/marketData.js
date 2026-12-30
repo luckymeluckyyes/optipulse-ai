@@ -216,16 +216,24 @@ async function fetchGrowwOptionChain(symbolConfig, spotPrice, force = false) {
 
     const expiry = oc?.expiryDetailsDto?.currentExpiry || 'Current Expiry';
     const step = symbolConfig.strikeStep;
-    const atmStrike = Math.round(spotPrice / step) * step;
+    let atmStrike = Math.round(spotPrice / step) * step;
 
     // Groww returns strikePrice in paise (e.g. 2570000 => 25700)
-    const normalized = rawRows
-      .map((r) => ({
-        ...r,
-        strike: Number((r.strikePrice / 100).toFixed(2)),
-      }))
+    const allStrikes = rawRows.map((r) => ({
+      ...r,
+      strike: Number((r.strikePrice / 100).toFixed(2)),
+    }));
+    let normalized = allStrikes
       .filter((r) => Math.abs(r.strike - atmStrike) <= step * 7)
       .sort((a, b) => a.strike - b.strike);
+
+    if (normalized.length < 3 && allStrikes.length >= 3) {
+      const mid = allStrikes[Math.floor(allStrikes.length / 2)];
+      atmStrike = Math.round(mid.strike / step) * step;
+      normalized = allStrikes
+        .filter((r) => Math.abs(r.strike - atmStrike) <= step * 7)
+        .sort((a, b) => a.strike - b.strike);
+    }
 
     if (normalized.length < 3) return null;
 
@@ -493,7 +501,12 @@ async function resolveOpenPositionLtps(currentSymbolId, currentOptionChain) {
       Array.from(otherSymbols).map(async (symId) => {
         const cfg = SYMBOLS[symId];
         if (!cfg) return;
-        const chain = await fetchGrowwOptionChain(cfg, cfg.basePrice, false);
+        const liveSpot = await fetchGrowwSpot(cfg).catch(() => null);
+        const chain = await fetchGrowwOptionChain(
+          cfg,
+          liveSpot?.spotPrice || cfg.basePrice,
+          true
+        );
         if (!chain?.allRowsMap) return;
         for (const pos of positions) {
           if (pos.symbol === symId) {
@@ -502,6 +515,17 @@ async function resolveOpenPositionLtps(currentSymbolId, currentOptionChain) {
             if (val && val > 0) ltps[pos.id] = val;
           }
         }
+      })
+    );
+  }
+
+  // Fallback direct lookup for any position still missing an LTP
+  const missing = positions.filter((p) => !ltps[p.id]);
+  if (missing.length > 0) {
+    await Promise.all(
+      missing.map(async (pos) => {
+        const val = await getOptionContractLtp(pos.symbol, pos.strike, pos.optionType);
+        if (val && val > 0) ltps[pos.id] = val;
       })
     );
   }
